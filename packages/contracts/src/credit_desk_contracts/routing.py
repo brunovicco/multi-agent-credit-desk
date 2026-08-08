@@ -26,6 +26,7 @@ class ModelRouteRequest(StrictContract):
     risk_level: RiskLevel
     data_classification: DataClassification
     context_tokens_estimated: Annotated[int, Field(ge=0)]
+    max_output_tokens_estimated: Annotated[int, Field(ge=0)] = 900
     structured_output_required: bool
     max_latency_ms: Annotated[int, Field(gt=0)]
     max_cost_usd: Annotated[Decimal, Field(gt=0)]
