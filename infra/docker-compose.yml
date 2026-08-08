@@ -25,6 +25,9 @@ services:
       APP_ENV: ${POLICY_MODEL_ROUTER_APP_ENV:-development}
       LOG_LEVEL: ${POLICY_MODEL_ROUTER_LOG_LEVEL:-INFO}
       LOG_FORMAT: ${POLICY_MODEL_ROUTER_LOG_FORMAT:-json}
+      A2A_OTEL_ENABLED: "${A2A_OTEL_ENABLED:-true}"
+      A2A_OTEL_OTLP_ENDPOINT: http://collector:4318/v1/traces
+      A2A_OTEL_OTLP_TIMEOUT_SECONDS: "${A2A_OTEL_OTLP_TIMEOUT_SECONDS:-5}"
     ports:
       - "127.0.0.1:8081:8000"
     healthcheck:
@@ -44,6 +47,9 @@ services:
       - ALL
     tmpfs:
       - /tmp
+    depends_on:
+      collector:
+        condition: service_started
 
   # LiteLLM proxy (ADR-0004): OpenAI-compatible completions for the 4 model groups defined in
   # infra/litellm/config.yaml, fronting Groq and Anthropic. GROQ_API_KEY/ANTHROPIC_API_KEY default

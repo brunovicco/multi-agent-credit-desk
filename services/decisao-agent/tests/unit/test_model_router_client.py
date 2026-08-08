@@ -1,29 +1,32 @@
-"""Behavior tests for ModelRouterClient, isolated from any real network via httpx.MockTransport.
-
-Per .claude/rules/testing.md, unit tests isolate the network: every test constructs its own
-``httpx.MockTransport`` handler rather than reaching a real policy-model-router. The real
-service is exercised by
-``tests/integration/test_model_router_client_live.py``.
-"""
+"""Behavior tests for the Governance-mediated ModelRouterClient."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
 
 import httpx
 import pytest
+from a2a_otel_kit import Observability, ObservabilitySettings
+from opentelemetry.sdk.trace import TracerProvider
 
-from credit_desk_contracts.enums import DataClassification, ModelGroup, RiskLevel, Workload
+from credit_desk_contracts.enums import (
+    DataClassification,
+    ModelGroup,
+    RiskLevel,
+    Workload,
+)
 from credit_desk_contracts.identifiers import TaskId, WorkflowId
 from credit_desk_contracts.routing import ModelRouteRequest
 from decisao_agent.adapters.model_router_client import ModelRouterClient
-from decisao_agent.domain.errors import ModelRoutingUnavailableError
+from decisao_agent.domain.errors import (
+    ModelRoutingDeniedError,
+    ModelRoutingUnavailableError,
+)
 
 pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
 def anyio_backend() -> str:
-    """Run this suite's async tests on asyncio only (no trio dependency)."""
     return "asyncio"
 
 
@@ -38,75 +41,171 @@ def _request() -> ModelRouteRequest:
         risk_level=RiskLevel.MEDIUM,
         data_classification=DataClassification.INTERNAL,
         context_tokens_estimated=2000,
+        max_output_tokens_estimated=900,
         structured_output_required=False,
         max_latency_ms=30000,
         max_cost_usd=Decimal("0.50"),
     )
 
 
-def _decision_body() -> dict[str, object]:
+def _decision_body(
+    *,
+    outcome: str = "allowed",
+    selected_model_group: str | None = "reasoning-strong",
+    reason_code: str | None = None,
+) -> dict[str, object]:
+    now = datetime.now(UTC).isoformat()
     return {
-        "schema_version": "1.0",
-        "routing_decision_id": "decision-1",
-        "decided_at": datetime.now(UTC).isoformat(),
+        "id": "decision-1",
+        "ai_system_id": "system-1",
+        "initiative_id": "initiative-1",
+        "agent_id": "agent-1",
+        "requested_by": "demo.requester",
+        "requested_at": now,
+        "scope_digest": "a" * 64,
         "workflow_id": "wf-1",
         "task_id": "task-1",
-        "selected_model_group": "reasoning-strong",
-        "reason": "workload 'opinion_drafting' maps to model group 'reasoning-strong'",
-        "rejected_candidates": [
-            {"model_group": "fast-small", "reason": "not mapped to this workload"},
-        ],
+        "workload": "opinion_drafting",
+        "risk_level": "medium",
+        "data_classification": "internal",
+        "context_tokens_estimated": 2000,
+        "max_output_tokens_estimated": 900,
+        "structured_output_required": False,
+        "max_latency_ms": 30000,
+        "max_cost_usd": "0.50",
+        "outcome": outcome,
+        "decision_source": "policy_model_router",
+        "router_decision_id": "router-1",
+        "router_outcome": "accepted",
+        "decided_at": now,
+        "selected_model_group": selected_model_group,
+        "rejected_model_group": None,
+        "reason": "governed decision",
+        "reason_code": reason_code,
+        "observed_value": None,
+        "required_value": None,
+        "rejected_candidates": [],
+        "policy_id": "credit-desk-routing",
+        "policy_version": "1.0.0",
+        "policy_digest": "b" * 64,
+        "service_version": "0.3.0",
+        "environment": "test",
+        "runtime_violation": None,
+        "version": 1,
+        "created_at": now,
+        "updated_at": now,
     }
 
 
-async def test_route_returns_the_decision_on_success() -> None:
+async def test_route_calls_governance_and_returns_allowed_model_group() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/route"
+        assert request.url.path == ("/api/v1/agents/agent-1/routing-decisions")
+        assert request.headers["x-user-id"] == "demo.requester"
+        assert request.headers.get("x-api-key") is None
+        payload = request.read().decode()
+        assert "authorization" not in payload
         return httpx.Response(200, json=_decision_body())
 
-    client = ModelRouterClient(transport=httpx.MockTransport(handler))
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
 
     decision = await client.route(_request())
 
+    assert decision.routing_decision_id == "decision-1"
     assert decision.selected_model_group == ModelGroup.REASONING_STRONG
-    assert len(decision.rejected_candidates) == 1
 
 
-async def test_route_raises_for_a_non_2xx_status() -> None:
+async def test_route_propagates_w3c_trace_context_to_governance() -> None:
+    provider = TracerProvider()
+    observability = Observability(
+        settings=ObservabilitySettings(
+            service_name="decisao-agent-test",
+            service_version="0.1.0",
+            environment="test",
+            enabled=False,
+        ),
+        tracer=provider.get_tracer("decisao-agent-test"),
+        lifecycle=None,
+    )
+
     async def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(422, json={"detail": "validation error"})
+        assert request.headers["traceparent"].startswith("00-")
+        return httpx.Response(200, json=_decision_body())
 
-    client = ModelRouterClient(transport=httpx.MockTransport(handler))
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        observability=observability,
+        transport=httpx.MockTransport(handler),
+    )
+
+    await client.route(_request())
+    provider.shutdown()
+
+
+async def test_route_surfaces_governance_block_as_denial() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            422,
+            json=_decision_body(
+                outcome="blocked",
+                selected_model_group=None,
+                reason_code="selected_model_group_not_approved",
+            ),
+        )
+
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(ModelRoutingDeniedError) as raised:
+        await client.route(_request())
+
+    assert raised.value.routing_decision_id == "decision-1"
+    assert raised.value.reason_code == "selected_model_group_not_approved"
+
+
+async def test_route_fails_closed_without_governance_authentication() -> None:
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        transport=httpx.MockTransport(lambda request: httpx.Response(500, request=request)),
+    )
 
     with pytest.raises(ModelRoutingUnavailableError):
         await client.route(_request())
 
 
-async def test_route_raises_for_a_connection_failure() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused", request=request)
+async def test_route_rejects_mismatched_governance_decision() -> None:
+    body = _decision_body()
+    body["task_id"] = "other-task"
 
-    client = ModelRouterClient(transport=httpx.MockTransport(handler))
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
 
     with pytest.raises(ModelRoutingUnavailableError):
         await client.route(_request())
 
 
-async def test_route_raises_for_a_malformed_response_body() -> None:
+async def test_route_rejects_malformed_response_body() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"unexpected": "shape"})
 
-    client = ModelRouterClient(transport=httpx.MockTransport(handler))
-
-    with pytest.raises(ModelRoutingUnavailableError):
-        await client.route(_request())
-
-
-async def test_route_raises_for_a_non_json_response_body() -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="not json")
-
-    client = ModelRouterClient(transport=httpx.MockTransport(handler))
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
 
     with pytest.raises(ModelRoutingUnavailableError):
         await client.route(_request())

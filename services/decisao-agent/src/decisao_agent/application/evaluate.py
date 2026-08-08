@@ -39,6 +39,7 @@ from decisao_agent.domain.snapshot import ApplicationSnapshot
 
 _AGENT_NAME = "decisao-agent"
 _MAX_LATENCY_MS = 30_000
+_MAX_OUTPUT_TOKENS = 900
 # opinion_drafting always maps to reasoning-strong (policy-model-router's own workload table),
 # its most expensive group - verified live against a real policy-model-router container that
 # $0.15 (the blueprint's generic example ceiling, for a different, cheaper workload) makes
@@ -72,7 +73,7 @@ class EvaluateCreditApplicationUseCase:
         Args:
             evaluation_port: The deterministic credit evaluation port to use.
             policy_catalog_port: The policy-mcp catalog port to cross-check against.
-            model_routing_port: The policy-model-router port to use for narrative drafting.
+            model_routing_port: The governed routing port to use for narrative drafting.
                 ``None`` (the default) skips narrative drafting entirely - every returned
                 ``CreditOpinion.narrative`` is ``None``.
             chat_completion_port: The chat-completion port to use for narrative drafting.
@@ -159,6 +160,7 @@ class EvaluateCreditApplicationUseCase:
                 risk_level=_RISK_LEVEL_BY_DECISION.get(opinion.decision, _DEFAULT_RISK_LEVEL),
                 data_classification=DataClassification.CONFIDENTIAL,
                 context_tokens_estimated=_estimate_tokens(messages),
+                max_output_tokens_estimated=_MAX_OUTPUT_TOKENS,
                 structured_output_required=False,
                 max_latency_ms=_MAX_LATENCY_MS,
                 max_cost_usd=_MAX_COST_USD,

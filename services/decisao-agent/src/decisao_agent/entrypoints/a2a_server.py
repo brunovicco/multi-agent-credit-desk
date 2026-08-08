@@ -1,19 +1,16 @@
-"""``python -m decisao_agent.entrypoints.a2a_server``: run decisao-agent as an A2A server.
-
-This is a separate entrypoint from the batch CLI (``entrypoints.__main__``), not a selectable
-transport of the same process: the CLI is a one-shot batch program that reads stdin once and
-exits, while this is a long-running daemon serving A2A requests over HTTP - different process
-shapes, kept as two composition roots rather than one env-var-selected mode. See
-``docs/adr/0013-decisao-agent-adopts-a2a-sdk.md``.
-"""
+"""Run decisao-agent as an A2A server with governed routing and tracing."""
 
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import uvicorn
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore
+from a2a_otel_kit import Observability, ObservabilitySettings
+from a2a_otel_kit.adapters.a2a import TracingRequestHandler
 from starlette.applications import Starlette
 
 from decisao_agent.adapters.credit_core_evaluation_adapter import CreditCoreEvaluationAdapter
@@ -26,6 +23,8 @@ from decisao_agent.entrypoints.agent_card import build_agent_card
 
 logger = logging.getLogger(__name__)
 
+P1_5_GOVERNED_RUNTIME_TRACING = True
+
 _HOST_ENV_VAR = "DECISAO_AGENT_A2A_HOST"
 _PORT_ENV_VAR = "DECISAO_AGENT_A2A_PORT"
 _POLICY_MCP_COMMAND_ENV_VAR = "DECISAO_AGENT_POLICY_MCP_COMMAND"
@@ -34,41 +33,49 @@ _DEFAULT_PORT = 9999
 
 
 def build_app(base_url: str) -> Starlette:
-    """Build the A2A Starlette app, wiring the executor into the agent-card and JSON-RPC routes.
-
-    Args:
-        base_url: The externally reachable base URL to advertise in the Agent Card, e.g.
-            ``"http://127.0.0.1:9999"``.
-
-    Returns:
-        The fully configured Starlette app, ready to run under any ASGI server.
-    """
+    """Build the A2A app with metadata-only tracing and Governance-mediated routing."""
+    observability = Observability.configure(
+        ObservabilitySettings(
+            service_name="decisao-agent",
+            service_version="0.1.0",
+            environment=os.environ.get("DECISAO_AGENT_ENV", "local"),
+        )
+    )
     use_case = EvaluateCreditApplicationUseCase(
         evaluation_port=CreditCoreEvaluationAdapter(),
         policy_catalog_port=PolicyMcpClient(command=os.environ.get(_POLICY_MCP_COMMAND_ENV_VAR)),
-        model_routing_port=ModelRouterClient(),
+        model_routing_port=ModelRouterClient(observability=observability),
         chat_completion_port=LiteLLMClient(),
     )
     agent_card = build_agent_card(base_url)
-    request_handler = DefaultRequestHandler(
-        agent_executor=DecisaoAgentExecutor(use_case),
-        task_store=InMemoryTaskStore(),
-        agent_card=agent_card,
+    request_handler = TracingRequestHandler.wrap(
+        DefaultRequestHandler(
+            agent_executor=DecisaoAgentExecutor(use_case),
+            task_store=InMemoryTaskStore(),
+            agent_card=agent_card,
+        ),
+        observability,
     )
 
     routes = list(create_agent_card_routes(agent_card))
     routes.extend(create_jsonrpc_routes(request_handler, "/"))
 
-    return Starlette(routes=routes)
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            observability.shutdown()
+
+    return Starlette(routes=routes, lifespan=lifespan)
 
 
 def main() -> None:
-    """Configure logging and run the A2A server, bound per DECISAO_AGENT_A2A_HOST/PORT."""
+    """Run the A2A server, bound per DECISAO_AGENT_A2A_HOST/PORT."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-
     host = os.environ.get(_HOST_ENV_VAR, _DEFAULT_HOST)
     port = int(os.environ.get(_PORT_ENV_VAR, str(_DEFAULT_PORT)))
     app = build_app(f"http://{host}:{port}")

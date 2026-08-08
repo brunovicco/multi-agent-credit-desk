@@ -35,6 +35,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/97/dd/29b7b3b4158cb4c347ca2d9441ffb4e270b27caa125fd1c5c125bb596930/a2a_otel_kit-0.4.2-py3-none-any.whl", hash = "sha256:545769f9e241f7744867c9b2f4f8457ea9f1d3ee0b9a62e1c2f6e2ff3dcf43d0", size = 31552, upload-time = "2026-07-17T17:45:27.5Z" },
 ]
 
+[package.optional-dependencies]
+a2a = [
+    { name = "a2a-sdk" },
+]
+
 [[package]]
 name = "a2a-sdk"
 version = "1.1.1"
@@ -454,6 +459,7 @@ name = "decisao-agent"
 version = "0.1.0"
 source = { editable = "services/decisao-agent" }
 dependencies = [
+    { name = "a2a-otel-kit", extra = ["a2a"] },
     { name = "a2a-sdk", extra = ["http-server"] },
     { name = "anyio" },
     { name = "credit-core" },
@@ -466,6 +472,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2a-otel-kit", extras = ["a2a"], specifier = "==0.4.2" },
     { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.1,<2" },
     { name = "anyio", specifier = ">=4.14,<5" },
     { name = "credit-core", editable = "packages/credit-core" },
