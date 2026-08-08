@@ -188,11 +188,13 @@ class ModelRouterClient(ModelRoutingPort):
                 return _to_credit_decision(decision)
 
             if status_code == 422 and decision.outcome == "blocked":
+                reason_code = decision.reason_code or "governance_blocked"
                 if span is not None:
                     span.set_attribute("outcome", "rejected")
+                    span.set_attribute("reason_code", reason_code)
                 raise ModelRoutingDeniedError(
                     routing_decision_id=decision.id,
-                    reason_code=decision.reason_code or "governance_blocked",
+                    reason_code=reason_code,
                 )
 
             if span is not None:

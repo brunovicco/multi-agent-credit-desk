@@ -209,3 +209,63 @@ async def test_route_rejects_malformed_response_body() -> None:
 
     with pytest.raises(ModelRoutingUnavailableError):
         await client.route(_request())
+
+
+@pytest.mark.parametrize(
+    "reason_code",
+    ["kill_switch_engaged", "runtime_authorization_revoked"],
+)
+async def test_route_preserves_runtime_control_denial_reason(reason_code: str) -> None:
+    body = _decision_body(
+        outcome="blocked",
+        selected_model_group=None,
+        reason_code=reason_code,
+    )
+    body["decision_source"] = "policy_model_router"
+    body["router_decision_id"] = None
+    body["router_outcome"] = None
+    body["runtime_violation"] = {
+        "schema_version": "1.0",
+        "event": {"code": reason_code},
+        "event_digest": "c" * 64,
+    }
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, json=body)
+
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(ModelRoutingDeniedError) as raised:
+        await client.route(_request())
+
+    assert raised.value.routing_decision_id == "decision-1"
+    assert raised.value.reason_code == reason_code
+
+
+async def test_route_maps_untrusted_runtime_control_to_dependency_unavailable() -> None:
+    body = _decision_body(
+        outcome="dependency_unavailable",
+        selected_model_group=None,
+        reason_code="runtime_control_unavailable",
+    )
+    body["decision_source"] = "governance_registry"
+    body["router_decision_id"] = None
+    body["router_outcome"] = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json=body)
+
+    client = ModelRouterClient(
+        agent_id="agent-1",
+        dev_user_id="demo.requester",
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(ModelRoutingUnavailableError) as raised:
+        await client.route(_request())
+
+    assert raised.value.reason == "Governance routing dependency is unavailable"

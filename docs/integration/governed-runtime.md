@@ -31,3 +31,41 @@ propagated.
 
 The Governance routing-decision ID is the durable audit correlation identifier;
 the trace ID remains operational telemetry.
+
+## P1.6 Runtime Control propagation
+
+Runtime Control remains owned by Verifiable AI Governance. `decisao-agent` does not read or write
+the Redis projection and never calls the Router directly.
+
+The effective path is:
+
+```text
+Credit Desk
+  -> Governance routing decision
+     -> Governance Runtime Control pre-check
+     -> signed Runtime Authorization
+     -> policy-model-router Runtime Control enforcement
+     -> trusted RuntimeViolation on denial
+     -> Governance durable routing evidence
+  -> optional narrative only after ALLOWED
+```
+
+Stable Runtime Control outcomes reaching the integration boundary are:
+
+- `kill_switch_engaged`: the optional model invocation is blocked;
+- `runtime_authorization_revoked`: a pre-kill authorization remains invalid after restore;
+- `runtime_control_unavailable`: Governance returns dependency-unavailable and fails closed.
+
+For `kill_switch_engaged` and `runtime_authorization_revoked`, the Governance routing-decision ID and
+machine-readable reason are preserved by `ModelRoutingDeniedError`. The reason code may be attached
+to the W3C client span as bounded structural telemetry; the Runtime Violation payload itself is not
+copied into Credit Desk telemetry.
+
+The deterministic credit evaluation is not changed by any of these outcomes. Runtime Control can
+suppress the optional LLM narrative, but it cannot change the deterministic decision, score,
+approval authority, reason codes, or blocking reasons. Chat completion is never attempted after a
+governed routing denial.
+
+After kill-switch deactivation, only a newly issued authorization above Governance's retained
+`revoked_through_agent_version` floor can reach the Router successfully. The Credit Desk does not
+reconstruct or second-guess that revocation logic.
