@@ -19,6 +19,7 @@ from decisao_agent.application.evaluate import EvaluateCreditApplicationUseCase
 from decisao_agent.application.ports import ChatCompletionResult, ChatMessage, PolicyCatalogSnapshot
 from decisao_agent.domain.errors import (
     ChatCompletionUnavailableError,
+    ModelRoutingDeniedError,
     ModelRoutingUnavailableError,
     PolicyVersionMismatchError,
     UnknownCriticalFlagError,
@@ -296,3 +297,53 @@ def test_execute_leaves_narrative_none_when_completion_fails() -> None:
 
     assert opinion.narrative is None
     assert opinion.decision == "APPROVAL_RECOMMENDED"
+
+
+class _RuntimeControlDeniedRoutingPort:
+    def __init__(self, reason_code: str) -> None:
+        self.reason_code = reason_code
+        self.calls = 0
+
+    async def route(self, request: ModelRouteRequest) -> ModelRouteDecision:
+        self.calls += 1
+        raise ModelRoutingDeniedError(
+            routing_decision_id="decision-runtime-control",
+            reason_code=self.reason_code,
+        )
+
+
+class _MustNotCompletePort:
+    async def complete(self, model: str, messages: Sequence[ChatMessage]) -> ChatCompletionResult:
+        raise AssertionError("chat completion must not run after Runtime Control denial")
+
+
+@pytest.mark.parametrize(
+    "reason_code",
+    ["kill_switch_engaged", "runtime_authorization_revoked"],
+)
+def test_runtime_control_denial_preserves_deterministic_credit_opinion(reason_code: str) -> None:
+    routing = _RuntimeControlDeniedRoutingPort(reason_code)
+    use_case = EvaluateCreditApplicationUseCase(
+        evaluation_port=_FakeCreditEvaluationPort(),
+        policy_catalog_port=_FakePolicyCatalogPort(
+            known_policy_versions=frozenset({"fake-policy-v1"})
+        ),
+        model_routing_port=routing,
+        chat_completion_port=_MustNotCompletePort(),
+    )
+
+    opinion = asyncio.run(
+        use_case.execute(
+            _healthy_snapshot(),
+            workflow_id="runtime-control-workflow",
+            task_id="runtime-control-task",
+        )
+    )
+
+    assert routing.calls == 1
+    assert opinion.narrative is None
+    assert opinion.decision == _FAKE_OPINION.decision
+    assert opinion.total_score == _FAKE_OPINION.total_score
+    assert opinion.approval_authority == _FAKE_OPINION.approval_authority
+    assert opinion.reason_codes == _FAKE_OPINION.reason_codes
+    assert opinion.blocking_reasons == _FAKE_OPINION.blocking_reasons
