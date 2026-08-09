@@ -19,6 +19,7 @@ round-trips through a protobuf ``Struct`` (double-precision floats), which silen
 """
 
 import json
+import time
 
 from a2a.helpers.proto_helpers import (
     get_message_text,
@@ -33,6 +34,7 @@ from a2a.types import UnsupportedOperationError
 from pydantic import ValidationError
 
 from decisao_agent.application.evaluate import EvaluateCreditApplicationUseCase
+from decisao_agent.application.ports import RuntimeTelemetryPort
 from decisao_agent.domain.errors import DecisaoAgentError
 from decisao_agent.entrypoints import schemas
 from decisao_agent.entrypoints.errors import INVALID_INPUT, error_code_for
@@ -44,13 +46,19 @@ _CREDIT_OPINION_ARTIFACT_NAME = "credit_opinion"
 class DecisaoAgentExecutor(AgentExecutor):
     """Evaluates one credit application snapshot per incoming A2A task."""
 
-    def __init__(self, use_case: EvaluateCreditApplicationUseCase) -> None:
-        """Initialize the executor with the evaluation use case to run.
+    def __init__(
+        self,
+        use_case: EvaluateCreditApplicationUseCase,
+        runtime_telemetry: RuntimeTelemetryPort | None = None,
+    ) -> None:
+        """Initialize the executor with evaluation and optional runtime telemetry ports.
 
         Args:
             use_case: The evaluation use case to run for every incoming task.
+            runtime_telemetry: Optional terminal operational-evidence port.
         """
         self._use_case = use_case
+        self._runtime_telemetry = runtime_telemetry
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Evaluate the credit application snapshot carried in the incoming task's message.
@@ -60,6 +68,7 @@ class DecisaoAgentExecutor(AgentExecutor):
                 task.
             event_queue: The queue to publish task lifecycle events to.
         """
+        started = time.monotonic()
         task = context.current_task
         if task is None:
             if context.message is None:
@@ -79,6 +88,12 @@ class DecisaoAgentExecutor(AgentExecutor):
             await self._fail(
                 updater, INVALID_INPUT, "the input is not a valid ApplicationSnapshotInput"
             )
+            await self._emit_failed_telemetry(
+                task.context_id,
+                task.id,
+                started,
+                "ValidationError",
+            )
             return
 
         snapshot = schemas.to_application_snapshot(input_model)
@@ -89,6 +104,12 @@ class DecisaoAgentExecutor(AgentExecutor):
             )
         except DecisaoAgentError as exc:
             await self._fail(updater, error_code_for(exc), str(exc))
+            await self._emit_failed_telemetry(
+                task.context_id,
+                task.id,
+                started,
+                type(exc).__name__,
+            )
             return
 
         body = schemas.to_credit_opinion(credit_opinion).model_dump_json()
@@ -97,6 +118,39 @@ class DecisaoAgentExecutor(AgentExecutor):
             name=_CREDIT_OPINION_ARTIFACT_NAME,
         )
         await updater.complete()
+        await self._emit_completed_telemetry(task.context_id, task.id, started)
+
+    async def _emit_completed_telemetry(
+        self,
+        correlation_id: str,
+        request_id: str,
+        started: float,
+    ) -> None:
+        """Emit sanitized terminal success evidence when the optional port is configured."""
+        if self._runtime_telemetry is None:
+            return
+        await self._runtime_telemetry.evaluation_completed(
+            correlation_id=correlation_id,
+            request_id=request_id,
+            duration_ms=(time.monotonic() - started) * 1000,
+        )
+
+    async def _emit_failed_telemetry(
+        self,
+        correlation_id: str,
+        request_id: str,
+        started: float,
+        error_type: str,
+    ) -> None:
+        """Emit sanitized terminal failure evidence when the optional port is configured."""
+        if self._runtime_telemetry is None:
+            return
+        await self._runtime_telemetry.evaluation_failed(
+            correlation_id=correlation_id,
+            request_id=request_id,
+            duration_ms=(time.monotonic() - started) * 1000,
+            error_type=error_type,
+        )
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Cancel the task identified by the request context.

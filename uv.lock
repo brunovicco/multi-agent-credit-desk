@@ -21,7 +21,7 @@ members = [
 
 [[package]]
 name = "a2a-otel-kit"
-version = "0.4.2"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "structlog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/05/07446ea63958bd7ab2326e17ca3a472d95f3356956edf4875e64d4fba978/a2a_otel_kit-0.4.2.tar.gz", hash = "sha256:9c206b6e38b3ee977dc13e78d6a4fb08bd74397d331aad750ddef8185e01b379", size = 61079, upload-time = "2026-07-17T17:45:28.731Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/2e/bba05d3bf81064ea38cded50ba4c7cb7f7b2cf23cab524864f3182e6416b/a2a_otel_kit-0.5.0.tar.gz", hash = "sha256:dea0bca6be2c0e845f5aa33fa9333ea464e04774f9afebc6cee92cd8694d8f8c", size = 67607, upload-time = "2026-08-09T03:00:01.979Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/97/dd/29b7b3b4158cb4c347ca2d9441ffb4e270b27caa125fd1c5c125bb596930/a2a_otel_kit-0.4.2-py3-none-any.whl", hash = "sha256:545769f9e241f7744867c9b2f4f8457ea9f1d3ee0b9a62e1c2f6e2ff3dcf43d0", size = 31552, upload-time = "2026-07-17T17:45:27.5Z" },
+    { url = "https://files.pythonhosted.org/packages/df/36/25675632241d5564d7a61ea9e52c9cce1d46d35d9e659cd038abf77496ae/a2a_otel_kit-0.5.0-py3-none-any.whl", hash = "sha256:2912fb87057ee9ef52cd85a3927bffd055d2a190ec1d708b42b1828d476e2193", size = 36325, upload-time = "2026-08-09T03:00:00.405Z" },
 ]
 
 [package.optional-dependencies]
@@ -492,7 +492,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "a2a-otel-kit", extras = ["a2a"], specifier = "==0.4.2" },
+    { name = "a2a-otel-kit", extras = ["a2a"], specifier = "==0.5.0" },
     { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.1,<2" },
     { name = "anyio", specifier = ">=4.14,<5" },
     { name = "credit-core", editable = "packages/credit-core" },
@@ -831,7 +831,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "a2a-otel-kit", specifier = "==0.4.2" }]
+requires-dist = [{ name = "a2a-otel-kit", specifier = "==0.5.0" }]
 
 [package.metadata.requires-dev]
 dev = [

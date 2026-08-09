@@ -14,10 +14,14 @@ from a2a_otel_kit.adapters.a2a import TracingRequestHandler
 from starlette.applications import Starlette
 
 from decisao_agent.adapters.credit_core_evaluation_adapter import CreditCoreEvaluationAdapter
+from decisao_agent.adapters.governance_runtime_telemetry import (
+    build_governance_runtime_telemetry,
+)
 from decisao_agent.adapters.litellm_client import LiteLLMClient
 from decisao_agent.adapters.model_router_client import ModelRouterClient
 from decisao_agent.adapters.policy_mcp_client import PolicyMcpClient
 from decisao_agent.application.evaluate import EvaluateCreditApplicationUseCase
+from decisao_agent.application.ports import RuntimeTelemetryPort
 from decisao_agent.entrypoints.a2a_executor import DecisaoAgentExecutor
 from decisao_agent.entrypoints.agent_card import build_agent_card
 
@@ -32,15 +36,22 @@ _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 9999
 
 
-def build_app(base_url: str) -> Starlette:
-    """Build the A2A app with metadata-only tracing and Governance-mediated routing."""
+def build_app(
+    base_url: str,
+    *,
+    runtime_telemetry: RuntimeTelemetryPort | None = None,
+) -> Starlette:
+    """Build the A2A app with tracing, governed routing, and optional runtime evidence."""
+    environment = os.environ.get("DECISAO_AGENT_ENV", "local")
     observability = Observability.configure(
         ObservabilitySettings(
             service_name="decisao-agent",
             service_version="0.1.0",
-            environment=os.environ.get("DECISAO_AGENT_ENV", "local"),
+            environment=environment,
         )
     )
+    if runtime_telemetry is None:
+        runtime_telemetry = build_governance_runtime_telemetry(environment)
     use_case = EvaluateCreditApplicationUseCase(
         evaluation_port=CreditCoreEvaluationAdapter(),
         policy_catalog_port=PolicyMcpClient(command=os.environ.get(_POLICY_MCP_COMMAND_ENV_VAR)),
@@ -50,7 +61,10 @@ def build_app(base_url: str) -> Starlette:
     agent_card = build_agent_card(base_url)
     request_handler = TracingRequestHandler.wrap(
         DefaultRequestHandler(
-            agent_executor=DecisaoAgentExecutor(use_case),
+            agent_executor=DecisaoAgentExecutor(
+                use_case,
+                runtime_telemetry=runtime_telemetry,
+            ),
             task_store=InMemoryTaskStore(),
             agent_card=agent_card,
         ),

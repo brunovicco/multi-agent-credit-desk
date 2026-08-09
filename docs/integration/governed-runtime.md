@@ -69,3 +69,28 @@ governed routing denial.
 After kill-switch deactivation, only a newly issued authorization above Governance's retained
 `revoked_through_agent_version` floor can reach the Router successfully. The Credit Desk does not
 reconstruct or second-guess that revocation logic.
+
+## P1.7 sanitized runtime telemetry
+
+`decisao-agent` can persist terminal operational evidence in Governance through the published
+`a2a-otel-kit` 0.5.0 sink.
+
+The feature is opt-in:
+
+```env
+DECISAO_AGENT_GOVERNANCE_TELEMETRY_ENABLED=true
+DECISAO_AGENT_GOVERNANCE_TELEMETRY_API_KEY=<agent-scoped telemetry key>
+```
+
+The sink reuses `DECISAO_AGENT_GOVERNANCE_BASE_URL` and
+`DECISAO_AGENT_GOVERNANCE_AGENT_ID`; there is no second Governance endpoint or Agent binding.
+
+Only terminal `completed` / `failed` evaluation events are emitted. The payload contains structural
+metadata (`context_id`, `task_id`, duration, operation, component and exception class name) plus
+active W3C trace/span identifiers captured by `a2a-otel-kit`.
+
+Credit application data, deterministic opinion fields, prompts, narrative text, authorization
+material, header values, response bodies and exception messages are excluded.
+
+Delivery is fail-open for the deterministic Credit Desk workflow and a delivery failure is not
+recursively emitted as telemetry.
