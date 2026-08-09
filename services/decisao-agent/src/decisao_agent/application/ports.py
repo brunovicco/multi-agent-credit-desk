@@ -144,3 +144,28 @@ class ChatCompletionPort(Protocol):
             ChatCompletionUnavailableError: If a completion cannot be obtained.
         """
         ...
+
+
+class RuntimeTelemetryPort(Protocol):
+    """Consumer-owned port for terminal credit-evaluation operational evidence."""
+
+    async def evaluation_completed(
+        self,
+        *,
+        correlation_id: str,
+        request_id: str,
+        duration_ms: float,
+    ) -> None:
+        """Record one successful terminal evaluation without business content."""
+        ...
+
+    async def evaluation_failed(
+        self,
+        *,
+        correlation_id: str,
+        request_id: str,
+        duration_ms: float,
+        error_type: str,
+    ) -> None:
+        """Record one failed terminal evaluation using only structural error metadata."""
+        ...

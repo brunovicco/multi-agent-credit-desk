@@ -5,7 +5,7 @@ description = "Virtual uv workspace coordinator for the Multi-Agent Credit Desk.
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
 dependencies = [
-    "a2a-otel-kit==0.4.2",
+    "a2a-otel-kit==0.5.0",
 ]
 
 [tool.uv]

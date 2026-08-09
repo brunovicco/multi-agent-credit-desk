@@ -9,7 +9,7 @@ dependencies = [
     "credit-desk-contracts",
     "policy-mcp",
     "a2a-sdk[http-server]>=1.1,<2",
-    "a2a-otel-kit[a2a]==0.4.2",
+    "a2a-otel-kit[a2a]==0.5.0",
     "anyio>=4.14,<5",
     "httpx>=0.28,<1",
     "mcp>=1.28,<2",
